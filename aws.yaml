@@ -1,0 +1,53 @@
+i---
+- name: Galaxy smoke test
+  hosts: all
+  gather_facts: true
+
+  tasks:
+    - name: Show we are running
+      ansible.builtin.debug:
+        msg: "hello from playbook on {{ inventory_hostname }}"
+
+    - name: Create a file
+      ansible.builtin.copy:
+        dest: ./hello.txt
+        content: "hello world\n"
+
+    - name: Archive it (community.general)
+      community.general.archive:
+        path: ./hello.txt
+        dest: ./hello.tgz
+        format: gz
+
+    - name: Show python + user site-packages (control node)
+      ansible.builtin.command: >
+        {{ ansible_playbook_python }} -c
+        "import site, sys; print('python=', sys.executable); print('usersite=', site.getusersitepackages())"
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      register: python_env_info
+
+    - name: Verify Python requirements.txt dependencies are installed (control node)
+      block:
+        - name: Import boto3/botocore and print versions (control node)
+          ansible.builtin.command: >
+            {{ ansible_playbook_python }} -c
+            "import boto3, botocore; print('python deps ok', boto3.__version__, botocore.__version__)"
+          delegate_to: localhost
+          run_once: true
+          changed_when: false
+          register: python_deps_check
+      rescue:
+        - name: Fail with a clear message if imports don't work
+          ansible.builtin.fail:
+            msg: >-
+              Python requirements.txt deps not importable on control node (plugin container).
+              Check pip --user path / PYTHONPATH. Interpreter={{ ansible_playbook_python }}
+
+    - name: Show dependency check output
+      ansible.builtin.debug:
+        msg:
+          - "{{ python_env_info.stdout }}"
+          - "{{ python_deps_check.stdout | default('') }}"
+
